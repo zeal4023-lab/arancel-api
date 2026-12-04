@@ -15,6 +15,8 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as FileSystem from 'expo-file-system/legacy';
 import type { Market, ReferenceResponse, VisionResult } from './types';
 import { construirConsultas } from './busqueda';
 import { describeImage, searchReference } from './api';
@@ -89,6 +91,11 @@ export function useValuation(fallbackDescripcion = '') {
   const [visionProducto, setVisionProducto] = useState<VisionResult | null>(null);
   const [consulta, setConsulta] = useState('');
   const [reference, setReference] = useState<ReferenceResponse | null>(null);
+  // Alta precisión: la última foto del producto (para reenviarla a Lens)
+  // y el estado del re-intento con foto.
+  const [fotoProducto, setFotoProducto] = useState<string | null>(null);
+  const [lensOcupado, setLensOcupado] = useState(false);
+  const [lensError, setLensError] = useState<string | null>(null);
 
   // Evita respuestas viejas si el usuario reintenta rápido.
   const reqId = useRef(0);
@@ -100,6 +107,9 @@ export function useValuation(fallbackDescripcion = '') {
     setReference(null);
     setVisionEtiqueta(null);
     setVisionProducto(null);
+    setFotoProducto(null);
+    setLensError(null);
+    setLensOcupado(false);
   }, []);
 
   const open = useCallback(() => {
@@ -135,6 +145,10 @@ export function useValuation(fallbackDescripcion = '') {
     setReference(null);
     setVisionEtiqueta(null);
     setVisionProducto(null);
+    // La foto del producto queda disponible para el re-intento de alta
+    // precisión con Google Lens.
+    setFotoProducto(productoUri ?? null);
+    setLensError(null);
 
     try {
       const [vEtiqueta, vProducto] = await Promise.all([
@@ -194,6 +208,44 @@ export function useValuation(fallbackDescripcion = '') {
     }
   }, [fallbackDescripcion, market]);
 
+  /**
+   * Alta precisión (opt-in): repite la búsqueda de referencia con la foto
+   * del producto. Cuesta 1 búsqueda de Google Lens (cupo aparte y escaso),
+   * por eso es un botón explícito y no el camino por defecto.
+   */
+  const altaPrecision = useCallback(async () => {
+    if (!fotoProducto || lensOcupado) return;
+    setLensOcupado(true);
+    setLensError(null);
+    try {
+      // SerpApi exige <= 500 KB: se re-comprime a 720 px (60-120 KB típico).
+      const chica = await ImageManipulator.manipulateAsync(
+        fotoProducto,
+        [{ resize: { width: 720 } }],
+        { compress: 0.55, format: ImageManipulator.SaveFormat.JPEG },
+      );
+      const base64 = await FileSystem.readAsStringAsync(chica.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const ref = await searchReference({
+        consulta,
+        mercado: market,
+        precision: 'alta',
+        imagen_base64: base64,
+      });
+      setReference(ref);
+      setStep('resultado');
+    } catch (e) {
+      setLensError(
+        e instanceof Error
+          ? e.message
+          : 'No se pudo buscar con la foto. Inténtalo de nuevo.',
+      );
+    } finally {
+      setLensOcupado(false);
+    }
+  }, [consulta, fotoProducto, lensOcupado, market]);
+
   return {
     active,
     step,
@@ -204,10 +256,14 @@ export function useValuation(fallbackDescripcion = '') {
     reference,
     visionEtiqueta,
     visionProducto,
+    fotoProducto,
+    lensOcupado,
+    lensError,
     open,
     close,
     reintentar,
     procesar,
+    altaPrecision,
     setMarket,
   };
 }

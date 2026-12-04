@@ -465,10 +465,16 @@ def referencia_precios(body: ReferenceRequest, request: Request):
                         f"{rango_lens['muestras']} precios). " + resultado["aviso"]
                     )
                 else:
+                    con_precio = sum(
+                        1 for p in lens_info.get("productos", [])
+                        if p.get("precio") is not None
+                    )
                     resultado["aviso"] = (
-                        "Google Lens identificó el producto pero no halló "
-                        "precio utilizable en los mercados permitidos. "
-                        + resultado["aviso"]
+                        f"Google Lens identificó el producto y halló "
+                        f"{con_precio} precio(s) en "
+                        f"{NOMBRE_SECTOR.get(sector_lens, sector_lens)}, "
+                        f"insuficientes para un rango sólido (se exigen al "
+                        f"menos 2). " + resultado["aviso"]
                     )
     resultado["estimacion_aduanera"] = None
 

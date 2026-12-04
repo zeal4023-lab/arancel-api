@@ -193,15 +193,19 @@ export async function searchReference(
     mercado: input.mercado,
     codigo: input.codigo,
     precio_declarado_unitario: input.precio_declarado_unitario,
+    // Alta precisión (opt-in): la foto solo viaja si el usuario lo pide.
+    precision: input.precision ?? 'rapida',
+    imagen_base64: input.imagen_base64 || undefined,
   };
 
+  // Con foto el backend hace 1 Lens + 2 Brave: margen amplio.
   const res = await withTimeout(
     fetch(`${BASE_URL}/v1/valuation/reference`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-    60_000,
+    input.precision === 'alta' ? 90_000 : 60_000,
   );
 
   if (!res.ok) {

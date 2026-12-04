@@ -234,6 +234,22 @@ export interface ReferenceInput {
   mercado: Market;
   codigo?: string;
   precio_declarado_unitario?: number;
+  /** Alta precisión: añade 1 búsqueda de Google Lens con la foto. */
+  precision?: 'rapida' | 'alta';
+  /** Foto del producto en base64 (solo con precision='alta'). */
+  imagen_base64?: string;
+}
+
+/** Coincidencia de Google Lens cruzada con la búsqueda web. */
+export interface LensCoincidencia {
+  titulo: string;
+  fuente: string;
+  url?: string;
+  precio: number | null;
+  moneda: 'USD' | 'PEN';
+  /** 1 producto · 2 tienda · 3 solo Lens */
+  nivel: number;
+  confianza: 'alta' | 'media' | 'baja';
 }
 
 export interface ReferenceResponse {
@@ -248,6 +264,15 @@ export interface ReferenceResponse {
   fuentes: string[];
   resultados_ignorados: number;
   cupo?: { usadas: number; limite: number; restantes: number };
+  precision?: 'rapida' | 'alta';
+  lens?: {
+    usado: boolean;
+    motivo: string | null;
+    coincidencias: number;
+    productos: LensCoincidencia[];
+    rango: RangeSummary | null;
+  } | null;
+  cupo_lens?: { usadas: number; limite: number; restantes: number };
   comparacion?: {
     precio_declarado_usd: number;
     precio_mercado_us_usd: number;

@@ -156,6 +156,13 @@ const ETIQUETA_MERCADO: Record<Market, string> = {
   PE: 'Perú · S/',
 };
 
+/** Confianza de cada coincidencia de Lens según su nivel de cruce. */
+const ETIQUETA_NIVEL: Record<number, string> = {
+  1: 'coincide el producto',
+  2: 'misma tienda',
+  3: 'similar',
+};
+
 function Menu({ codigo, market, onMarket, onElegir, onVolver }: {
   codigo: string;
   market: Market;
@@ -495,6 +502,48 @@ function Resultado({ classification, state, onNueva, onCerrar }: {
         </View>
       ) : null}
 
+      {ref?.lens?.productos?.length ? (
+        <View style={styles.infoBox}>
+          <Text style={styles.infoTitle}>Alta precisión · Google Lens</Text>
+          {ref.lens.productos.slice(0, 3).map((p, i) => (
+            <Text key={i} style={styles.infoText}>
+              {p.precio != null ? formatMoney(p.precio, p.moneda) : 'sin precio'}
+              {'  ·  '}{p.fuente}
+              {'  ·  '}{ETIQUETA_NIVEL[p.nivel] ?? 'similar'}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+
+      {state.lensError ? (
+        <View style={[styles.infoBox, styles.lensErrorBox]}>
+          <Text style={styles.infoTitle}>No se pudo buscar con la foto</Text>
+          <Text style={styles.infoText}>{state.lensError}</Text>
+        </View>
+      ) : null}
+
+      {state.fotoProducto && ref?.precision !== 'alta' ? (
+        <View>
+          <Pressable
+            style={[styles.primaryButton, state.lensOcupado && { opacity: 0.6 }]}
+            onPress={state.altaPrecision}
+            disabled={state.lensOcupado}
+            accessibilityRole="button"
+          >
+            {state.lensOcupado ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.primaryText}>Buscar con foto · alta precisión</Text>
+            )}
+          </Pressable>
+          <Text style={styles.lensHint}>
+            Reenvía la foto del producto a Google Lens y cruza los resultados
+            con la web. Gasta 1 búsqueda de un cupo aparte
+            {ref?.cupo_lens ? ` (${ref.cupo_lens.restantes} restantes)` : ''}.
+          </Text>
+        </View>
+      ) : null}
+
       <Pressable style={styles.primaryButton} onPress={onNueva}>
         <Text style={styles.primaryText}>Nueva valoración</Text>
       </Pressable>
@@ -575,6 +624,11 @@ const styles = StyleSheet.create({
   chipAlt: { backgroundColor: '#ECFDF5' },
   chipAltText: { color: '#065F46' },
   chipText: { color: '#3730A3', fontWeight: '800', fontSize: 12 },
+  lensHint: {
+    fontSize: 11.5, color: '#6B7280', marginTop: 6, lineHeight: 16,
+    textAlign: 'center',
+  },
+  lensErrorBox: { backgroundColor: '#FEF2F2' },
   selectorLabel: {
     fontSize: 11, fontWeight: '800', color: '#6B7280', letterSpacing: 1, marginTop: 18,
   },
