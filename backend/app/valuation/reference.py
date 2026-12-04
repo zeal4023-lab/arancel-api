@@ -506,6 +506,25 @@ def _con_contexto_peru(consulta: str, mercado: str = "PE") -> str:
     return f"{limpio} Perú"
 
 
+def buscar_brave(
+    consulta: str,
+    cantidad: int,
+    mercado: str = "PE",
+) -> list[ResultadoBusqueda]:
+    """
+    Una búsqueda de Brave sin pipeline, para cruce previo con Lens.
+
+    Usa la misma caché transitoria que consultar_referencia: si el router
+    ya pidió esta consulta, NO gasta una búsqueda nueva de Brave.
+    """
+    consulta = (consulta or "").strip()
+    if len(consulta) < 3:
+        raise ReferenceUnavailable("La búsqueda es demasiado corta.")
+    return _buscar_con_transitorio(
+        _con_contexto_peru(consulta, mercado), cantidad, mercado
+    )
+
+
 def consultar_referencia(
     consulta: str,
     *,

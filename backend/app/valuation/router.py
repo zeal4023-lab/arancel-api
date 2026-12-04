@@ -24,6 +24,7 @@ from .lens import (
     LensLimitReached,
     LensProvider,
     LensUnavailable,
+    NullLensProvider,
     consultar_lens,
     estado_cupo_lens,
     get_lens_provider,
@@ -36,6 +37,7 @@ from .reference import (
     ReferenceLimitReached,
     ReferenceUnavailable,
     ResultadoBusqueda,
+    buscar_brave,
     consultar_referencia,
     estado_cupo,
     get_provider,
@@ -340,11 +342,23 @@ def referencia_precios(body: ReferenceRequest, request: Request):
                 timeout=settings.lens_timeout_s,
             ))
         try:
+            # Brave #1 (queda en caché para consultar_referencia): permite
+            # anotar el nivel de cruce Lens ∩ Brave.
+            try:
+                brave_previo = buscar_brave(
+                    body.consulta,
+                    settings.reference_count,
+                    body.mercado,
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Brave previo falló; Lens corre sin cruce: %s", exc)
+                brave_previo = None
             lens_info = consultar_lens(
                 imagen,
                 body.consulta,
                 body.mercado,
                 settings.lens_monthly_limit,
+                brave_resultados=brave_previo,
             )
         except LensLimitReached as exc:
             return _error(429, "LENS_LIMIT_REACHED", str(exc))
