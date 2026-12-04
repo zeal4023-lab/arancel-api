@@ -505,13 +505,33 @@ function Resultado({ classification, state, onNueva, onCerrar }: {
       {ref?.lens?.productos?.length ? (
         <View style={styles.infoBox}>
           <Text style={styles.infoTitle}>Alta precisión · Google Lens</Text>
-          {ref.lens.productos.slice(0, 3).map((p, i) => (
-            <Text key={i} style={styles.infoText}>
-              {p.precio != null ? formatMoney(p.precio, p.moneda) : 'sin precio'}
-              {'  ·  '}{p.fuente}
-              {'  ·  '}{ETIQUETA_NIVEL[p.nivel] ?? 'similar'}
-            </Text>
-          ))}
+          {ref.lens.productos.slice(0, 3).map((p, i) => {
+            const fila = (
+              <Text style={[styles.infoText, p.url ? styles.lensLink : null]}>
+                {p.precio != null ? formatMoney(p.precio, p.moneda) : 'sin precio'}
+                {'  ·  '}{p.fuente}
+                {'  ·  '}{ETIQUETA_NIVEL[p.nivel] ?? 'similar'}
+                {p.url ? '  ↗' : ''}
+              </Text>
+            );
+            if (!p.url) return <View key={i}>{fila}</View>;
+            return (
+              <Pressable
+                key={i}
+                onPress={() =>
+                  Linking.openURL(p.url!).catch(() =>
+                    Alert.alert('No se pudo abrir el enlace', String(p.url)),
+                  )
+                }
+                accessibilityRole="link"
+              >
+                {fila}
+              </Pressable>
+            );
+          })}
+          <Text style={styles.lensHint}>
+            Toca una coincidencia para verificar el precio en la tienda.
+          </Text>
         </View>
       ) : null}
 
@@ -629,6 +649,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   lensErrorBox: { backgroundColor: '#FEF2F2' },
+  lensLink: { color: '#2563EB' },
   selectorLabel: {
     fontSize: 11, fontWeight: '800', color: '#6B7280', letterSpacing: 1, marginTop: 18,
   },
