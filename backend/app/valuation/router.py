@@ -51,6 +51,8 @@ router = APIRouter(prefix="/v1/valuation", tags=["valuation"])
 
 _LIMA = timezone(timedelta(hours=-5))
 
+NOMBRE_SECTOR = {"US": "tiendas de EE. UU.", "CN": "marketplaces chinos", "PE": "tiendas peruanas"}
+
 METODOS = [
     {
         "numero": 1,
@@ -375,21 +377,26 @@ def referencia_precios(body: ReferenceRequest, request: Request):
                 "productos": [], "rango": None,
             }
         if lens_info.get("usado") and lens_info.get("productos"):
-            resultados_extra = [
-                ResultadoBusqueda(
-                    titulo=p.get("titulo") or "",
-                    descripcion=(
-                        f"US ${p['precio']:.2f}"
-                        if p.get("moneda") == "USD" and p.get("precio")
-                        else f"S/ {p['precio']:.2f}"
-                        if p.get("precio")
-                        else ""
-                    ),
-                    url=p.get("url") or "",
-                )
-                for p in lens_info["productos"]
-                if p.get("url")
-            ]
+            # Solo se fusionan con el rango del mercado pedido si Lens
+            # encontró precios EN ese mercado. Si identificó el producto
+            # pero la oferta está en otro segmento (p. ej. US cuando se
+            # pidió CN), se reporta aparte con su nota — nunca se mezclan.
+            if (lens_info.get("sector") or "") == body.mercado:
+                resultados_extra = [
+                    ResultadoBusqueda(
+                        titulo=p.get("titulo") or "",
+                        descripcion=(
+                            f"US ${p['precio']:.2f}"
+                            if p.get("moneda") == "USD" and p.get("precio")
+                            else f"S/ {p['precio']:.2f}"
+                            if p.get("precio")
+                            else ""
+                        ),
+                        url=p.get("url") or "",
+                    )
+                    for p in lens_info["productos"]
+                    if p.get("url")
+                ]
             titulo = mejor_titulo(lens_info)
             if titulo:
                 consulta_secundaria = titulo
@@ -419,12 +426,14 @@ def referencia_precios(body: ReferenceRequest, request: Request):
     resultado["cupo"] = estado_cupo(settings.reference_monthly_limit)
     resultado["precision"] = "alta" if body.precision == "alta" else "rapida"
     if body.precision == "alta":
-        # Resumen público de Lens: dominio, nivel de cruce y precio. Sin URLs
-        # de tracking ni thumbnails (no se almacenan ni se exponen).
+        # Resumen público de Lens: dominio, sector, nivel de cruce y precio.
+        # Sin URLs de tracking ni thumbnails (no se almacenan ni se exponen).
         resultado["lens"] = {
             "usado": bool(lens_info and lens_info.get("usado")),
             "motivo": (lens_info or {}).get("motivo"),
+            "sector": (lens_info or {}).get("sector"),
             "coincidencias": (lens_info or {}).get("coincidencias", 0),
+            "diagnostico": (lens_info or {}).get("diagnostico"),
             "productos": (lens_info or {}).get("productos", []),
             "rango": (lens_info or {}).get("rango"),
         }
@@ -441,6 +450,26 @@ def referencia_precios(body: ReferenceRequest, request: Request):
                     "La foto coincide con la misma tienda que la búsqueda "
                     "web. " + resultado["aviso"]
                 )
+            # Lens identificó el producto pero su oferta está en otro
+            # segmento (p. ej. tiendas de EE. UU. cuando se pidió China):
+            # el rango de Lens se muestra aparte, con nota explícita.
+            sector_lens = (lens_info or {}).get("sector") or ""
+            if sector_lens and sector_lens != body.mercado:
+                rango_lens = (lens_info or {}).get("rango")
+                if rango_lens:
+                    resultado["aviso"] = (
+                        f"Google Lens identificó el producto: su precio de "
+                        f"reventa en {NOMBRE_SECTOR.get(sector_lens, sector_lens)} "
+                        f"es US$ {rango_lens['mediana']:.2f} "
+                        f"(US$ {rango_lens['min']:.2f}–{rango_lens['max']:.2f}, "
+                        f"{rango_lens['muestras']} precios). " + resultado["aviso"]
+                    )
+                else:
+                    resultado["aviso"] = (
+                        "Google Lens identificó el producto pero no halló "
+                        "precio utilizable en los mercados permitidos. "
+                        + resultado["aviso"]
+                    )
     resultado["estimacion_aduanera"] = None
 
     # Estimación con método 4 usando el precio mediano.

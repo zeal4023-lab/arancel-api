@@ -451,6 +451,8 @@ _DOMINIOS_US = {
     "cvs.com", "staples.com", "officedepot.com", "ikea.com", "overstock.com",
     "zappos.com", "nordstrom.com", "samsclub.com", "microcenter.com",
     "petco.com", "petsmart.com", "dickssportinggoods.com", "academy.com",
+    # Refurbished / segundas marcas populares en Lens:
+    "backmarket.com", "reverb.com", "swappa.com",
 }
 
 # Marketplaces chinos que publican precio en dolares para envios

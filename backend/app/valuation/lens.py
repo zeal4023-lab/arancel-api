@@ -38,6 +38,8 @@ from .reference import (
     ReferenceUnavailable,
     ResultadoBusqueda,
     _aceptar,
+    _DOMINIOS_CN,
+    _DOMINIOS_US,
     _host_limpio,
     resumir,
 )
@@ -72,6 +74,9 @@ class CoincidenciaLens:
     fuente: str          # nombre del sitio según Lens ("AliExpress", ...)
     precio: Decimal | None = None
     moneda: str = "USD"
+    # Sector del dominio (US/CN/PE): Lens ignora el país, así que puede
+    # devolver tiendas de otro segmento que el pedido. Se reporta aparte.
+    sector: str = ""
     # Se anotan al cruzar con Brave (cruzar_con_brave).
     nivel: int = 3
     confianza: str = "baja"
@@ -259,10 +264,20 @@ def _a_decimal(texto: str) -> Decimal | None:
     return valor if valor > 0 else None
 
 
+def _normalizar_moneda(m: str) -> str:
+    """SerpApi usa '$', 'US$', 'USD'... para el dólar. Unificar."""
+    m = (m or "").strip().upper().rstrip(".")
+    if m in ("USD", "US$", "$", "US", "USDOLLAR", "US DOLLAR", "DOLARES"):
+        return "USD"
+    if m in ("PEN", "S/", "S/.", "SOLES"):
+        return "PEN"
+    return m
+
+
 def _precio_de_coincidencia(m: dict) -> tuple[Decimal | None, str]:
     """SerpApi trae price.extracted_value (numérico) o price.value ('$10.99')."""
     precio = m.get("price") or {}
-    moneda = str(precio.get("currency") or "").upper()
+    moneda = _normalizar_moneda(str(precio.get("currency") or ""))
     if precio.get("extracted_value") is not None:
         try:
             return Decimal(str(precio["extracted_value"])), moneda or "USD"
@@ -274,7 +289,7 @@ def _precio_de_coincidencia(m: dict) -> tuple[Decimal | None, str]:
             v = _a_decimal(crudo.replace("S/", "").replace("PEN", ""))
             if v is not None:
                 return v, "PEN"
-        v = _a_decimal(crudo.replace("US$", "").replace("$", ""))
+        v = _a_decimal(crudo.replace("US$", "").replace("$", "").replace("*", ""))
         if v is not None:
             return v, "USD"
     # Último recurso: buscar precio dentro del título.
@@ -286,13 +301,40 @@ def _precio_de_coincidencia(m: dict) -> tuple[Decimal | None, str]:
     return None, moneda or "USD"
 
 
-def extraer_coincidencias(data: dict, mercado: str) -> list[CoincidenciaLens]:
+def _sector_de(url: str) -> str:
+    """Segmento del dominio: US, CN o PE ('' si no es de ninguno)."""
+    host = _host_limpio(url)
+    if host.endswith(".pe"):
+        return "PE"
+    if any(host == d or host.endswith("." + d) for d in _DOMINIOS_CN):
+        return "CN"
+    if host in _DOMINIOS_US or host.endswith(".us"):
+        return "US"
+    return ""
+
+
+def extraer_coincidencias(
+    data: dict,
+    mercado: str,
+    mercados_extra: tuple[str, ...] = ("US",),
+) -> list[CoincidenciaLens]:
     """
     Convierte la respuesta de Lens en coincidencias filtradas por dominio.
 
-    Lens ignora el parámetro country (issue SerpApi #3317), así que el
-    filtro de mercado es el mismo de Brave: dominios del segmento.
+    Lens ignora el parámetro country (issue SerpApi #3317) y, para un
+    producto concreto, puede no haber oferta en el mercado pedido (p. ej.
+    un mouse Microsoft no se vende en AliExpress). Por eso se aceptan
+    también los dominios de `mercados_extra` (USD por defecto) y cada
+    coincidencia lleva su sector, para no mezclar segmentos al resumir.
     """
+    # PE solo domina PEN (una moneda por sector); CN y US comparten el USD,
+    # así que sus dominios son intercambiables como segmentos extra.
+    if mercado == "PE":
+        permitidos: tuple[str, ...] = ("PE",)
+        monedas_ok = {"PEN"}
+    else:
+        permitidos = (mercado, "CN" if mercado == "US" else "US")
+        monedas_ok = {"USD"}
     bruto: list[dict] = []
     for clave in ("visual_matches", "shopping_results", "products"):
         valor = data.get(clave)
@@ -303,16 +345,16 @@ def extraer_coincidencias(data: dict, mercado: str) -> list[CoincidenciaLens]:
     vistos: set[str] = set()
     for m in bruto:
         url = str(m.get("link") or "").strip()
-        if not url or not _aceptar(url, mercado):
+        if not url or not any(_aceptar(url, mk) for mk in permitidos):
             continue
         host = _host_limpio(url)
         precio, moneda = _precio_de_coincidencia(m)
         if precio is None:
             continue  # sin precio no aporta a la valoración
-        # Fuera de Perú solo interesa el dólar (misma regla que Brave).
-        if mercado in ("US", "CN") and moneda != "USD":
+        if moneda not in monedas_ok:
             continue
-        clave_unica = f"{host}|{precio}"
+        sector = _sector_de(url)
+        clave_unica = f"{sector}|{host}|{precio}"
         if clave_unica in vistos:
             continue
         vistos.add(clave_unica)
@@ -322,6 +364,7 @@ def extraer_coincidencias(data: dict, mercado: str) -> list[CoincidenciaLens]:
             fuente=host,
             precio=precio,
             moneda=moneda,
+            sector=sector,
         ))
     return salida
 
@@ -431,10 +474,19 @@ def consultar_lens(
     if brave_resultados:
         cruzar_con_brave(coincidencias, brave_resultados)
 
-    precios = [
-        c.precio for c in coincidencias
-        if c.precio is not None and c.moneda == ("PEN" if mercado == "PE" else "USD")
-    ]
+    # Resumen POR SECTOR, sin mezclar: el sector dominante (el que más
+    # precios aportó) define el rango de Lens. Si Lens encuentra ofertas
+    # en otro segmento (p. ej. US cuando se pidió CN), se reporta aparte
+    # y el aviso lo explica; nunca se promedian monedas ni mercados.
+    por_sector: dict[str, list[Decimal]] = {}
+    for c in coincidencias:
+        if c.precio is not None:
+            por_sector.setdefault(c.sector or "?", []).append(c.precio)
+    sector = max(
+        por_sector, key=lambda s: len(por_sector[s])
+    ) if por_sector else ""
+    precios = por_sector.get(sector, [])
+
     productos = [
         {
             "titulo": c.titulo,
@@ -442,6 +494,7 @@ def consultar_lens(
             "url": c.url,
             "precio": float(c.precio.quantize(CENT)) if c.precio else None,
             "moneda": c.moneda,
+            "sector": c.sector,
             "nivel": c.nivel,
             "confianza": c.confianza,
         }
@@ -452,7 +505,18 @@ def consultar_lens(
     return {
         "usado": True,
         "motivo": None,
+        "sector": sector,
         "coincidencias": len(coincidencias),
+        "diagnostico": {
+            "matches_brutos": len(
+                data.get("visual_matches")
+                or data.get("shopping_results")
+                or []
+            ),
+            "con_precio": sum(len(v) for v in por_sector.values()),
+            "aceptadas": len(coincidencias),
+            "por_sector": {k: len(v) for k, v in por_sector.items()},
+        },
         "productos": productos,
         "rango": resumir(precios),
         "fuentes": sorted({c.fuente for c in coincidencias})[:5],
@@ -462,11 +526,16 @@ def consultar_lens(
 def mejor_titulo(lens_info: dict) -> str | None:
     """
     Título de la mejor coincidencia (nivel 1 > 2 > 3) para afinar la
-    segunda consulta de Brave.
+    segunda consulta de Brave. Si el título trae el precio incrustado
+    ("... US $10.99"), se corta: buscar el importe ensucia la consulta.
     """
     productos = lens_info.get("productos") or []
     for nivel in (1, 2, 3):
         for p in productos:
-            if p.get("nivel") == nivel and p.get("titulo"):
-                return p["titulo"][:80]
+            titulo = (p.get("titulo") or "").strip()
+            if p.get("nivel") == nivel and titulo:
+                m = _PATRON_PRECIO.search(titulo)
+                if m and m.start() > 10:
+                    titulo = titulo[:m.start()].rstrip(" -–|,;")
+                return titulo[:80]
     return None
