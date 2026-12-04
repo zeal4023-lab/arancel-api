@@ -512,12 +512,20 @@ def consultar_referencia(
     cantidad: int,
     limite_mensual: int,
     mercado: str = "PE",
+    resultados_extra: list[ResultadoBusqueda] | None = None,
+    consulta_secundaria: str | None = None,
 ) -> dict:
     """
     Busca precios de referencia. Devuelve un resumen listo para la API.
 
     Lanza ReferenceUnavailable / ReferenceLimitReached para que el router
     decida el código HTTP.
+
+    Modo alta precisión (opcional, lo orquesta el router):
+      - `consulta_secundaria` dispara UNA segunda búsqueda de Brave con un
+        título más específico (2 Brave + 1 Lens en total).
+      - `resultados_extra` suma coincidencias de Lens ya filtradas por
+        dominio al mismo segmento, nunca a otro mercado ni moneda.
     """
     consulta = (consulta or "").strip()
     if len(consulta) < 3:
@@ -527,6 +535,20 @@ def consultar_referencia(
     consulta_enviada = _con_contexto_peru(consulta, mercado)
     try:
         resultados = _buscar_con_transitorio(consulta_enviada, cantidad, mercado)
+        if consulta_secundaria:
+            secundaria = _con_contexto_peru(consulta_secundaria, mercado)
+            resultados = resultados + _buscar_con_transitorio(
+                secundaria, cantidad, mercado
+            )
+            # Dedupe por URL: la segunda búsqueda puede repetir resultados.
+            vistos: set[str] = set()
+            unicos: list[ResultadoBusqueda] = []
+            for r in resultados:
+                if r.url in vistos:
+                    continue
+                vistos.add(r.url)
+                unicos.append(r)
+            resultados = unicos
     except ReferenceLimitReached as exc:
         _anotar_error(str(exc))
         raise
@@ -536,6 +558,12 @@ def consultar_referencia(
 
     aceptados = [r for r in resultados if _aceptar(r.url, mercado)]
     ignorados = len(resultados) - len(aceptados)
+    # Lens ya viene filtrado por dominio y moneda (lens.extraer_coincidencias).
+    if resultados_extra:
+        urls = {r.url for r in aceptados}
+        aceptados = aceptados + [
+            r for r in resultados_extra if r.url not in urls
+        ]
 
     dominios: list[str] = []
     for r in aceptados:

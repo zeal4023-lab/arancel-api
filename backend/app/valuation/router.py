@@ -7,6 +7,8 @@ y se devuelve como error JSON; nunca se propaga al clasificador.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -18,11 +20,22 @@ from ..config import settings
 from .calculator import calcular
 from .deductive import calcular_deductivo
 from .fx import FxUnavailable, get_usd_pen
+from .lens import (
+    LensLimitReached,
+    LensProvider,
+    LensUnavailable,
+    consultar_lens,
+    estado_cupo_lens,
+    get_lens_provider,
+    mejor_titulo,
+    set_lens_provider,
+)
 from .reference import (
     BraveProvider,
     NullProvider,
     ReferenceLimitReached,
     ReferenceUnavailable,
+    ResultadoBusqueda,
     consultar_referencia,
     estado_cupo,
     get_provider,
@@ -293,12 +306,88 @@ def referencia_precios(body: ReferenceRequest, request: Request):
             timeout=settings.reference_timeout_s,
         ))
 
+    # --- Alta precisión (opt-in): 1 Lens + 2 Brave -------------------------
+    # Lens primero: sus resultados afilan la segunda búsqueda de Brave y
+    # suman precios al MISMO segmento de mercado.
+    lens_info: dict | None = None
+    resultados_extra: list[ResultadoBusqueda] | None = None
+    consulta_secundaria: str | None = None
+    if body.precision == "alta":
+        if not settings.serpapi_key:
+            return _error(
+                503,
+                "LENS_UNAVAILABLE",
+                "Falta configurar SERPAPI_KEY en el servidor.",
+            )
+        try:
+            imagen = base64.b64decode(body.imagen_base64 or "", validate=True)
+        except (binascii.Error, ValueError):
+            return _error(
+                422,
+                "IMAGEN_INVALIDA",
+                "imagen_base64 no es un base64 válido.",
+            )
+        if len(imagen) > 500 * 1024:
+            return _error(
+                413,
+                "IMAGEN_MUY_GRANDE",
+                "La imagen supera el límite de 500 KB de SerpApi; la app "
+                "debe reenviarla comprimida.",
+            )
+        if isinstance(get_lens_provider(), NullLensProvider):
+            set_lens_provider(LensProvider(
+                settings.serpapi_key,
+                timeout=settings.lens_timeout_s,
+            ))
+        try:
+            lens_info = consultar_lens(
+                imagen,
+                body.consulta,
+                body.mercado,
+                settings.lens_monthly_limit,
+            )
+        except LensLimitReached as exc:
+            return _error(429, "LENS_LIMIT_REACHED", str(exc))
+        except (LensUnavailable, ReferenceUnavailable) as exc:
+            # Degrada con elegancia: la valoración sigue solo con web.
+            lens_info = {
+                "usado": False, "motivo": str(exc),
+                "productos": [], "rango": None,
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Fallo inesperado en Lens: %s", exc)
+            lens_info = {
+                "usado": False, "motivo": "Fallo inesperado en la búsqueda por imagen.",
+                "productos": [], "rango": None,
+            }
+        if lens_info.get("usado") and lens_info.get("productos"):
+            resultados_extra = [
+                ResultadoBusqueda(
+                    titulo=p.get("titulo") or "",
+                    descripcion=(
+                        f"US ${p['precio']:.2f}"
+                        if p.get("moneda") == "USD" and p.get("precio")
+                        else f"S/ {p['precio']:.2f}"
+                        if p.get("precio")
+                        else ""
+                    ),
+                    url=p.get("url") or "",
+                )
+                for p in lens_info["productos"]
+                if p.get("url")
+            ]
+            titulo = mejor_titulo(lens_info)
+            if titulo:
+                consulta_secundaria = titulo
+
     try:
         resultado = consultar_referencia(
             body.consulta,
             cantidad=settings.reference_count,
             limite_mensual=settings.reference_monthly_limit,
             mercado=body.mercado,
+            resultados_extra=resultados_extra,
+            consulta_secundaria=consulta_secundaria,
         )
     except ReferenceLimitReached as exc:
         return _error(429, "REFERENCE_LIMIT_REACHED", str(exc))
@@ -314,6 +403,30 @@ def referencia_precios(body: ReferenceRequest, request: Request):
 
     resultado["api_version"] = settings.valuation_api_version
     resultado["cupo"] = estado_cupo(settings.reference_monthly_limit)
+    resultado["precision"] = "alta" if body.precision == "alta" else "rapida"
+    if body.precision == "alta":
+        # Resumen público de Lens: dominio, nivel de cruce y precio. Sin URLs
+        # de tracking ni thumbnails (no se almacenan ni se exponen).
+        resultado["lens"] = {
+            "usado": bool(lens_info and lens_info.get("usado")),
+            "motivo": (lens_info or {}).get("motivo"),
+            "coincidencias": (lens_info or {}).get("coincidencias", 0),
+            "productos": (lens_info or {}).get("productos", []),
+            "rango": (lens_info or {}).get("rango"),
+        }
+        resultado["cupo_lens"] = estado_cupo_lens(settings.lens_monthly_limit)
+        if lens_info.get("usado") and lens_info.get("productos"):
+            niveles = [p.get("nivel") for p in lens_info["productos"]]
+            if 1 in niveles:
+                resultado["aviso"] = (
+                    "Alta precisión: la foto coincide con ofertas de la "
+                    "misma tienda y producto que la búsqueda web. " + resultado["aviso"]
+                )
+            elif 2 in niveles:
+                resultado["aviso"] = (
+                    "La foto coincide con la misma tienda que la búsqueda "
+                    "web. " + resultado["aviso"]
+                )
     resultado["estimacion_aduanera"] = None
 
     # Estimación con método 4 usando el precio mediano.

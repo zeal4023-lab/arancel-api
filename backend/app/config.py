@@ -93,6 +93,14 @@ class Settings:
     reference_timeout_s: float = float(os.getenv("REFERENCE_TIMEOUT_S", "8"))
     reference_count: int = _env_int("REFERENCE_COUNT", 10)
 
+    # --- Alta precisión por imagen (Google Lens vía SerpApi) ----------------
+    # Opt-in: solo se usa cuando la app pide precision="alta". La subida de
+    # la imagen es gratis; cada búsqueda de Lens consume 1 crédito de
+    # SerpApi (plan gratuito ~250/mes).
+    serpapi_key: str = os.getenv("SERPAPI_KEY", "").strip()
+    lens_monthly_limit: int = _env_int("LENS_MONTHLY_LIMIT", 250)
+    lens_timeout_s: float = float(os.getenv("LENS_TIMEOUT_S", "25"))
+
     # Si no hay API key, el backend usa un proveedor simulado (solo para dev).
     allow_mock: bool = os.getenv("ALLOW_MOCK", "true").lower() == "true"
 

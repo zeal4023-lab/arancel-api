@@ -93,6 +93,14 @@ class ReferenceRequest(BaseModel):
     #   US -> tiendas de EE. UU. (referencia en USD para juzgar el FOB)
     #   CN -> marketplaces chinos en USD (retail con envío internacional)
     mercado: Literal["PE", "US", "CN"] = "PE"
+    # Alta precisión (opt-in): con la foto del producto se hace UNA búsqueda
+    # de Google Lens (vía SerpApi) y se cruza con las búsquedas web.
+    #   rapida -> solo Brave (comportamiento de siempre)
+    #   alta   -> 1 Lens + 2 Brave; exige imagen_base64 y SERPAPI_KEY
+    precision: Literal["rapida", "alta"] = "rapida"
+    # Foto del producto en base64 (JPEG, máx. 500 KB binarios -> ~700 KB
+    # de base64). Solo se usa con precision="alta"; no se almacena.
+    imagen_base64: str | None = Field(default=None, max_length=700_000)
     # Si se envía el código, además del rango se devuelve la estimación
     # del valor en aduana con el método 4 (solo mercado PE).
     codigo: str | None = Field(default=None, max_length=20)
