@@ -139,9 +139,13 @@ class LensProvider:
 
     def buscar_con_imagen(self, imagen: bytes, consulta: str) -> list[dict]:
         image_id = self._subir(imagen)
+        # SerpApi retiro type=products (400 "discontinued"). El reemplazo
+        # documentado es visual_matches: trae precios de tiendas y admite
+        # `q` para afinar la busqueda con el texto que ya conocemos.
         params = {
             "engine": "google_lens",
-            "type": "products",   # resultados de compra, con precio
+            "type": "visual_matches",
+            "q": consulta,
             "image_id": image_id,
             "hl": "en",
             "api_key": self._key,
