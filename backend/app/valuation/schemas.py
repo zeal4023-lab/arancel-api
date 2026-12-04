@@ -91,7 +91,8 @@ class ReferenceRequest(BaseModel):
     # Mercado de referencia:
     #   PE -> tiendas peruanas (alimenta el método 4)
     #   US -> tiendas de EE. UU. (referencia en USD para juzgar el FOB)
-    mercado: Literal["PE", "US"] = "PE"
+    #   CN -> marketplaces chinos en USD (retail con envío internacional)
+    mercado: Literal["PE", "US", "CN"] = "PE"
     # Si se envía el código, además del rango se devuelve la estimación
     # del valor en aduana con el método 4 (solo mercado PE).
     codigo: str | None = Field(default=None, max_length=20)

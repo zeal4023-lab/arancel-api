@@ -58,7 +58,9 @@ class ResultadoBusqueda:
 
 
 class ProveedorBusqueda(Protocol):
-    def buscar(self, consulta: str, cantidad: int) -> list[ResultadoBusqueda]: ...
+    def buscar(
+        self, consulta: str, cantidad: int, mercado: str = "PE"
+    ) -> list[ResultadoBusqueda]: ...
 
 
 class _HttpError(Exception):
@@ -83,7 +85,15 @@ class BraveProvider:
         {"search_lang": "es"},
         {},
     )
-    _combo_desde = 0
+    # Para US/CN no se fuerza Peru: el precio internacional sale de
+    # marketplaces que publican en dolares y en ingles.
+    _COMBOS_INTL = (
+        {"country": "us", "search_lang": "en", "safesearch": "moderate"},
+        {"country": "us", "search_lang": "en"},
+        {"search_lang": "en"},
+        {},
+    )
+    _combo_desde: dict[str, int] = {}
 
     def __init__(self, api_key: str, timeout: float = 8.0) -> None:
         if not api_key:
@@ -140,7 +150,9 @@ class BraveProvider:
             return ReferenceLimitReached("Brave rechazó la solicitud por límite de uso.")
         return ReferenceUnavailable(f"Brave respondió {exc.code}: {detalle}")
 
-    def buscar(self, consulta: str, cantidad: int) -> list[ResultadoBusqueda]:
+    def buscar(
+        self, consulta: str, cantidad: int, mercado: str = "PE"
+    ) -> list[ResultadoBusqueda]:
         """Intenta LLM Context (texto de página); si falla, usa web/search."""
         try:
             return self._buscar_contexto(consulta)
@@ -148,7 +160,7 @@ class BraveProvider:
             raise
         except (ReferenceUnavailable, _HttpError) as exc:
             log.warning("LLM Context no disponible (%s); se usa web/search.", exc)
-        return self._buscar_web(consulta, cantidad)
+        return self._buscar_web(consulta, cantidad, mercado)
 
     def _buscar_contexto(self, consulta: str) -> list[ResultadoBusqueda]:
         params = {"q": consulta, "maximum_number_of_tokens": 4096}
@@ -177,11 +189,15 @@ class BraveProvider:
             raise ReferenceUnavailable("LLM Context no devolvió contenido.")
         return salida
 
-    def _buscar_web(self, consulta: str, cantidad: int) -> list[ResultadoBusqueda]:
+    def _buscar_web(
+        self, consulta: str, cantidad: int, mercado: str = "PE"
+    ) -> list[ResultadoBusqueda]:
         n = max(1, min(cantidad, 20))
+        combos = self._COMBOS_INTL if mercado in ("US", "CN") else self._COMBOS
+        desde = BraveProvider._combo_desde.get(mercado, 0)
         ultimo: _HttpError | None = None
-        for idx in range(BraveProvider._combo_desde, len(self._COMBOS)):
-            params = {"q": consulta, "count": n, **self._COMBOS[idx]}
+        for idx in range(desde, len(combos)):
+            params = {"q": consulta, "count": n, **combos[idx]}
             url = f"{self.URL_WEB}?{urllib.parse.urlencode(params)}"
             try:
                 data = self._get(url)
@@ -189,13 +205,13 @@ class BraveProvider:
                 if exc.code == 422:
                     log.warning(
                         "Brave rechazó la combinación %s (422): %s",
-                        sorted(self._COMBOS[idx]),
+                        sorted(combos[idx]),
                         " ".join(exc.cuerpo.split())[:160],
                     )
                     ultimo = exc
                     continue
                 raise self._mapear(exc) from None
-            BraveProvider._combo_desde = idx
+            BraveProvider._combo_desde[mercado] = idx
             return self._parsear(data)
 
         if ultimo is not None:
@@ -218,7 +234,9 @@ class BraveProvider:
 class NullProvider:
     """Proveedor vacío: el módulo existe pero no hace llamadas."""
 
-    def buscar(self, consulta: str, cantidad: int) -> list[ResultadoBusqueda]:
+    def buscar(
+        self, consulta: str, cantidad: int, mercado: str = "PE"
+    ) -> list[ResultadoBusqueda]:
         raise ReferenceUnavailable("La búsqueda de precios no está configurada.")
 
 
@@ -390,13 +408,15 @@ _TRANSITORIO: dict[str, tuple[float, list[ResultadoBusqueda]]] = {}
 _TTL_TRANSITORIO = 120.0
 
 
-def _buscar_con_transitorio(consulta: str, cantidad: int) -> list[ResultadoBusqueda]:
-    clave = f"{consulta.lower().strip()}|{cantidad}"
+def _buscar_con_transitorio(
+    consulta: str, cantidad: int, mercado: str = "PE"
+) -> list[ResultadoBusqueda]:
+    clave = f"{consulta.lower().strip()}|{cantidad}|{mercado}"
     ahora = time.time()
     guardado = _TRANSITORIO.get(clave)
     if guardado and ahora - guardado[0] < _TTL_TRANSITORIO:
         return guardado[1]
-    resultados = get_provider().buscar(consulta, cantidad)
+    resultados = get_provider().buscar(consulta, cantidad, mercado)
     if len(_TRANSITORIO) > 200:  # techo de memoria
         _TRANSITORIO.clear()
     _TRANSITORIO[clave] = (ahora, resultados)
@@ -433,9 +453,24 @@ _DOMINIOS_US = {
     "petco.com", "petsmart.com", "dickssportinggoods.com", "academy.com",
 }
 
+# Marketplaces chinos que publican precio en dolares para envios
+# internacionales. 1688 y Taobao quedan fuera: publican en CNY y exigen otra
+# normalizacion (EXW -> FOB), que se hara en una etapa posterior.
+_DOMINIOS_CN = (
+    "aliexpress.com",
+    "aliexpress.us",
+    "alibaba.com",
+    "made-in-china.com",
+    "dhgate.com",
+    "banggood.com",
+    "gearbest.com",
+)
+
 
 def _aceptar(url: str, mercado: str) -> bool:
     host = _host_limpio(url)
+    if mercado == "CN":
+        return any(host == d or host.endswith("." + d) for d in _DOMINIOS_CN)
     if mercado == "US":
         return host in _DOMINIOS_US or host.endswith(".us")
     return host.endswith(".pe")
@@ -449,11 +484,14 @@ def _host_limpio(url: str) -> str:
 
 def _con_contexto_peru(consulta: str, mercado: str = "PE") -> str:
     """
-    Brave rechaza `country=pe`, así que el contexto se pide en el texto.
-    Sin esto la búsqueda devuelve tiendas de Chile, Argentina o España.
+    Brave rechaza `country=pe`, asi que el contexto se pide en el texto.
+    Sin esto la busqueda devuelve tiendas de Chile, Argentina o Espana.
+
+    Para US y CN no se agrega contexto local: se busca el precio
+    internacional en dolares.
     """
     limpio = " ".join(consulta.split())
-    if mercado == "US":
+    if mercado in ("US", "CN"):
         return limpio
     bajo = limpio.lower()
     if "peru" in bajo or "perú" in bajo:
@@ -481,7 +519,7 @@ def consultar_referencia(
     _consumir_cupo(limite_mensual)
     consulta_enviada = _con_contexto_peru(consulta, mercado)
     try:
-        resultados = _buscar_con_transitorio(consulta_enviada, cantidad)
+        resultados = _buscar_con_transitorio(consulta_enviada, cantidad, mercado)
     except ReferenceLimitReached as exc:
         _anotar_error(str(exc))
         raise
@@ -498,12 +536,16 @@ def consultar_referencia(
         if host and host not in dominios:
             dominios.append(host)
 
-    if mercado == "US":
-        # En EE. UU. solo interesa el precio en dólares.
+    if mercado in ("US", "CN"):
+        # En EE. UU. y en los marketplaces chinos solo interesa el USD.
         _, dolares = extraer_precios(aceptados)
         resumen_soles = None
         resumen_dolares = resumir(dolares)
-        etiqueta = "tiendas de Estados Unidos"
+        etiqueta = (
+            "marketplaces chinos con precio en dolares"
+            if mercado == "CN"
+            else "tiendas de Estados Unidos"
+        )
     else:
         soles, dolares = extraer_precios(aceptados)
         resumen_soles = resumir(soles)
@@ -552,6 +594,12 @@ def consultar_referencia(
             "Precio referencial de tiendas de Estados Unidos (USD). Sirve "
             "para juzgar si el valor declarado es razonable; no es valor en "
             "aduana ni precio de reventa en Perú."
+        )
+    elif mercado == "CN":
+        aviso = (
+            "Precio referencial de marketplaces chinos en USD (AliExpress, "
+            "Alibaba). Es precio de reventa con envio internacional incluido: "
+            "no es costo de fabrica (FOB) ni valor en aduana."
         )
     else:
         aviso = (
