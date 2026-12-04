@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Clasificador Arancelario",
+    "slug": "codigos-sunat-arancel",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "arancel",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "pe.arancelclasificador.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Usamos la cámara para fotografiar el producto a clasificar."
+      }
+    },
+    "android": {
+      "package": "pe.arancelclasificador.app",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Usamos la cámara para fotografiar el producto a clasificar.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "https://arancel-api-q3o9.onrender.com",
+      "eas": {
+        "projectId": "07823637-8a9f-42e2-90d0-738f3779f21a"
+      }
+    },
+    "owner": "tivers-team"
+  }
+}

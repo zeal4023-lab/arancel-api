@@ -1,0 +1,16 @@
+# Archivos que NO deben subirse a los servidores de EAS Build.
+# Si existe .easignore, EAS lo usa en lugar de .gitignore. node_modules se
+# reinstala en la nube, así que subirlo solo haría el upload lentísimo.
+
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+*.log
+npm-debug.*
+yarn-error.*
+.DS_Store
+.env.local
+.env.*.local
