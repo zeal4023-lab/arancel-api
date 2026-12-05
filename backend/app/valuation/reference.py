@@ -489,10 +489,12 @@ def _con_contexto_peru(consulta: str, mercado: str = "PE") -> str:
     Brave rechaza `country=pe`, asi que el contexto se pide en el texto.
     Sin esto la busqueda devuelve tiendas de Chile, Argentina o Espana.
 
-    En US no se agrega contexto local: se busca el precio internacional
-    en dolares. En CN se agrega 'aliexpress': sin ese termino Brave no
-    devuelve los marketplaces chinos y el filtro por dominio queda vacio.
-    Si el usuario ya escribio aliexpress o alibaba, no se duplica.
+    En US se agrega 'buy' para que Brave devuelva fichas de tienda y no
+    paginas informativas: una consulta generica como 'mouse computer'
+    devolvia 14 resultados y 0 de tiendas de EE. UU. En CN se agrega
+    'aliexpress': sin ese termino Brave no devuelve los marketplaces
+    chinos y el filtro por dominio queda vacio. Si el usuario ya escribio
+    la palabra clave, no se duplica.
     """
     limpio = " ".join(consulta.split())
     if mercado == "CN":
@@ -501,7 +503,10 @@ def _con_contexto_peru(consulta: str, mercado: str = "PE") -> str:
             return limpio
         return f"{limpio} aliexpress"
     if mercado == "US":
-        return limpio
+        bajo = limpio.lower()
+        if any(pista in bajo for pista in ("buy", "price", "amazon", "walmart")):
+            return limpio
+        return f"{limpio} buy"
     bajo = limpio.lower()
     if "peru" in bajo or "perú" in bajo:
         return limpio

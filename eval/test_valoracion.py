@@ -377,8 +377,10 @@ class _ProveedorFalso:
         self._resultados = resultados
         self.llamadas = 0
 
-    def buscar(self, consulta, cantidad):
+    def buscar(self, consulta, cantidad, mercado="PE"):
         self.llamadas += 1
+        self.ultima_consulta = consulta
+        self.ultimo_mercado = mercado
         return self._resultados
 
 
@@ -628,7 +630,7 @@ def test_brave_cae_a_web_si_contexto_falla(monkeypatch):
 def test_brave_web_reintenta_sin_localizacion(monkeypatch):
     from app.valuation.reference import BraveProvider, _HttpError
 
-    BraveProvider._combo_desde = 0
+    BraveProvider._combo_desde.clear()
     prov = BraveProvider("clave")
     urls = []
 
@@ -646,7 +648,7 @@ def test_brave_web_reintenta_sin_localizacion(monkeypatch):
     assert len(urls) == 3
     assert "country=" not in urls[-1]
     assert "q=termo+electrico" in urls[-1]
-    BraveProvider._combo_desde = 0
+    BraveProvider._combo_desde.clear()
 
 
 def test_brave_traduce_errores(monkeypatch):
@@ -813,8 +815,12 @@ def test_consulta_con_contexto_peru():
     assert _con_contexto_peru("termo electrico Perú") == "termo electrico Perú"
     assert _con_contexto_peru("termo electrico peru") == "termo electrico peru"
     assert _con_contexto_peru("  termo   electrico  ") == "termo electrico Perú"
-    # En EE. UU. no se añade contexto de país.
-    assert _con_contexto_peru("termo electrico", "US") == "termo electrico"
+    # En EE. UU. se añade intención de compra (sin contexto de país) para que
+    # Brave devuelva fichas de tienda en vez de páginas informativas.
+    assert _con_contexto_peru("termo electrico", "US") == "termo electrico buy"
+    assert _con_contexto_peru("termo electrico buy", "US") == "termo electrico buy"
+    assert _con_contexto_peru("termo electrico price", "US") == "termo electrico price"
+    assert _con_contexto_peru("termo electrico amazon", "US") == "termo electrico amazon"
 
 
 def test_aceptar_dominios_por_mercado():
@@ -856,6 +862,8 @@ def test_reference_mercado_us_devuelve_dolares(client):
         assert d["rangos"]["PEN"] is None
         assert d["rangos"]["USD"]["muestras"] == 2
         assert d["resultados_ignorados"] == 1
+        # La consulta enviada lleva intención de compra para tiendas US.
+        assert proveedor.ultima_consulta == "thermos 1.5l buy"
         # Un precio de EE. UU. NO se usa para el método 4.
         assert d["estimacion_aduanera"] is None
         assert "Estados Unidos" in d["aviso"]
